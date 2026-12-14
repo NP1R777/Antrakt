@@ -1,5 +1,5 @@
 import Image from "../components/ContentImage";
-import { Box, Heading, Grid, GridItem, Text, Button, Flex, Tag, Spinner, Center } from "@chakra-ui/react";
+import { Box, Heading, Grid, GridItem, Text, Button, Flex, Spinner, Center } from "@chakra-ui/react";
 import { motion } from "framer-motion";
 import { Link as RouterLink } from "react-router-dom";
 import { useEffect, useState } from "react";
@@ -10,6 +10,7 @@ import PageFetchError from "../components/PageFetchError";
 
 const MotionBox = motion(Box);
 const MotionGridItem = motion(GridItem);
+const HOME_NEWS_LIMIT = 6;
 
 // Интерфейс для новостей
 interface NewsItem {
@@ -134,7 +135,7 @@ export default function NewsSection() {
                             }}
                             gap={8}
                         >
-                            {news.map((item) => (
+                            {news.slice(0, HOME_NEWS_LIMIT).map((item) => (
                                 <MotionGridItem
                                     key={item.id}
                                     initial={{ opacity: 0, y: 30 }}
@@ -148,25 +149,27 @@ export default function NewsSection() {
                         </Grid>
 
                         {/* Кнопка "Все новости" */}
-                        <Flex justify="center" mt={{ base: 8, md: 12 }}>
-                            <Button
-                                as={RouterLink}
-                                to="/news"
-                                variant="theater"
-                                size={{ base: "md", md: "lg" }}
-                                px={{ base: 6, md: 10 }}
-                                py={{ base: 4, md: 6 }}
-                                fontSize={{ base: "md", md: "lg" }}
-                                rightIcon={<span>→</span>}
-                                _hover={{
-                                    transform: "translateX(5px)",
-                                    boxShadow: "0 0 20px rgba(255, 255, 255, 0.35)"
-                                }}
-                                transition="all 0.3s"
-                            >
-                                Все новости
-                            </Button>
-                        </Flex>
+                        {news.length > HOME_NEWS_LIMIT && (
+                            <Flex justify="center" mt={{ base: 8, md: 12 }}>
+                                <Button
+                                    as={RouterLink}
+                                    to="/news"
+                                    variant="theater"
+                                    size={{ base: "md", md: "lg" }}
+                                    px={{ base: 6, md: 10 }}
+                                    py={{ base: 4, md: 6 }}
+                                    fontSize={{ base: "md", md: "lg" }}
+                                    rightIcon={<span>→</span>}
+                                    _hover={{
+                                        transform: "translateX(5px)",
+                                        boxShadow: "0 0 20px rgba(255, 255, 255, 0.35)"
+                                    }}
+                                    transition="all 0.3s"
+                                >
+                                    Все новости
+                                </Button>
+                            </Flex>
+                        )}
                     </>
                 )}
             </Box>
