@@ -1,7 +1,11 @@
 export interface PerformanceShow {
     id?: number;
     show_datetime: string; // ISO / datetime-local
+    original_show_datetime?: string;
     ticket_url?: string | null;
+    cast?: CastMember[];
+    cast_recorded?: boolean;
+    cast_is_custom?: boolean;
 }
 
 export interface CastMember {

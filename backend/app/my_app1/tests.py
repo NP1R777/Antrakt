@@ -785,7 +785,8 @@ class ReturnToAfishaTests(TestCase):
         self.assertTrue(perf.afisha)
 
         actor.refresh_from_db()
-        self.assertNotIn(perf.title, actor.perfomances or [])
+        # Returning to afisha must not erase already performed roles.
+        self.assertIn(perf.title, actor.perfomances or [])
 
     def test_future_show_clears_hold_and_allows_promote(self):
         perf = make_performance(afisha=True, title='С будущим показом')

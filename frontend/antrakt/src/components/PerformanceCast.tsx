@@ -1,6 +1,8 @@
+import { useState } from 'react';
+import { formatShowDate } from '../utils/showDate';
 import {
     Box, Button, Flex, Modal, ModalBody, ModalCloseButton, ModalContent,
-    ModalFooter, ModalHeader, ModalOverlay, Text, VStack, useDisclosure,
+    ModalFooter, ModalHeader, ModalOverlay, Select, Text, VStack, useDisclosure,
 } from '@chakra-ui/react';
 import { ArrowForwardIcon } from '@chakra-ui/icons';
 import { Link as RouterLink } from 'react-router-dom';
@@ -11,31 +13,52 @@ export interface CastMember {
     director?: number | null;
     actor_name?: string;
     role: string;
+    show_id?: number | null;
+    show_datetime?: string | null;
 }
 
 interface PerformanceCastProps {
     title: string;
     cast: CastMember[];
+    history?: CastMember[];
 }
 
-export default function PerformanceCast({ title, cast }: PerformanceCastProps) {
+export default function PerformanceCast({ title, cast, history }: PerformanceCastProps) {
     const { isOpen, onOpen, onClose } = useDisclosure();
 
-    if (cast.length === 0) return null;
+    const [selectedShow, setSelectedShow] = useState('all');
+    const entries = history ?? cast;
+    const dates = Array.from(new Set(entries.map(member => member.show_datetime).filter((value): value is string => Boolean(value)))).sort();
+    const visible = entries.filter(member => selectedShow === 'all' ||
+        (selectedShow === 'undated' ? !member.show_datetime : member.show_datetime === selectedShow));
+    const groupEntries = (rows: CastMember[]) => {
+        const result = new Map<string, { member: CastMember; dates: string[]; undated: boolean }>();
+        for (const member of rows) {
+            const key = JSON.stringify([member.actor ? ['actor', member.actor] : member.director ? ['director', member.director] : ['guest', member.actor_name], member.role]);
+            const item = result.get(key) || { member, dates: [], undated: false };
+            if (member.show_datetime && !item.dates.includes(member.show_datetime)) item.dates.push(member.show_datetime);
+            if (!member.show_datetime) item.undated = true;
+            result.set(key, item);
+        }
+        return result;
+    };
+    const grouped = groupEntries(visible);
+    const count = groupEntries(entries).size;
+    if (count === 0) return null;
 
     return (
         <Box w="full">
             <Text fontSize="md" color="#e0e0e0" mb={2} fontWeight="bold">
                 Актёрский состав:
             </Text>
-            <Button onClick={onOpen} variant="outline" color="#F4D34F"
+            <Button onClick={() => { setSelectedShow('all'); onOpen(); }} variant="outline" color="#F4D34F"
                 borderColor="rgba(244, 211, 79, 0.6)" borderRadius="lg"
                 whiteSpace="normal" h="auto" minH="44px" py={3}
                 textTransform="none" letterSpacing="normal" fontWeight={600}
                 fontSize="md" maxW="full" rightIcon={<ArrowForwardIcon />}
                 _hover={{ bg: 'rgba(244, 211, 79, 0.08)', borderColor: '#F4D34F' }}
                 _focusVisible={{ outline: '2px solid #F4D34F', outlineOffset: '4px' }}>
-                Актёры и роли · {cast.length}
+                Актёры и роли · {count}
             </Button>
 
             <Modal isOpen={isOpen} onClose={onClose} isCentered scrollBehavior="inside" size="xl">
@@ -49,15 +72,23 @@ export default function PerformanceCast({ title, cast }: PerformanceCastProps) {
                         </Text>
                         <Text mt={1} fontSize="sm" fontWeight="normal" color="gray.400"
                             overflowWrap="anywhere">
-                            {title} · Записей: {cast.length}
+                            {title} · Записей: {count}
                         </Text>
                     </ModalHeader>
                     <ModalCloseButton aria-label="Закрыть состав" top={4} right={3}
                         _hover={{ bg: 'whiteAlpha.100' }} />
+                    <Box px={{ base: 4, md: 6 }} pb={4}>
+                        <Select aria-label="Показ спектакля" value={selectedShow}
+                            onChange={event => setSelectedShow(event.target.value)} bg="#222" borderColor="whiteAlpha.300">
+                            <option value="all">Все показы</option>
+                            {dates.map(date => <option key={date} value={date}>{formatShowDate(date)}</option>)}
+                            {entries.some(member => !member.show_datetime) && <option value="undated">Дата показа не указана</option>}
+                        </Select>
+                    </Box>
                     <ModalBody px={{ base: 4, md: 6 }} pb={2}
                         sx={{ scrollbarWidth: 'thin', scrollbarColor: '#555 transparent' }}>
                         <VStack as="ul" listStyleType="none" m={0} p={0} align="stretch" spacing={3}>
-                            {cast.map((member, index) => {
+                            {Array.from(grouped.entries()).map(([key, { member, dates: memberDates, undated }]) => {
                                 const name = member.actor_name?.trim() || 'Актёр';
                                 const profilePath = member.actor
                                     ? `/actor/${member.actor}`
@@ -65,7 +96,7 @@ export default function PerformanceCast({ title, cast }: PerformanceCastProps) {
                                 const profileLabel = member.actor ? 'Об актёре' : 'О режиссёре';
 
                                 return (
-                                    <Flex as="li" key={member.id ?? index}
+                                    <Flex as="li" key={key}
                                         direction={{ base: 'column', sm: 'row' }}
                                         align={{ base: 'stretch', sm: 'center' }}
                                         justify="space-between" gap={{ base: 1, sm: 4 }}
@@ -76,6 +107,10 @@ export default function PerformanceCast({ title, cast }: PerformanceCastProps) {
                                             <Text mt={1} color="gray.400" fontSize="sm" whiteSpace="pre-line">
                                                 {member.role?.trim() || 'Роль не указана'}
                                             </Text>
+                                            {memberDates.map(date => <Text key={date} mt={1} color="gray.400" fontSize="xs">
+                                                {formatShowDate(date)}
+                                            </Text>)}
+                                            {undated && <Text mt={1} color="gray.400" fontSize="xs">Дата показа не указана</Text>}
                                         </Box>
                                         {profilePath && (
                                             <Button as={RouterLink} to={profilePath} onClick={onClose}

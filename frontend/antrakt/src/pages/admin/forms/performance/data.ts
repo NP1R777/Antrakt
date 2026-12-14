@@ -26,7 +26,9 @@ export const normalizeInitial = (data?: Partial<Performance>): Partial<Performan
         images_list: data.images_list || [],
         shows: (data.shows || []).map(s => ({
             ...s,
-            show_datetime: toLocalInput(s.show_datetime)
+            original_show_datetime: s.original_show_datetime || s.show_datetime,
+            show_datetime: toLocalInput(s.show_datetime),
+            cast: s.cast?.map(member => ({ ...member }))
         })),
         cast: (data.cast || []).map(c => ({
             id: c.id,
@@ -47,7 +49,14 @@ export const formatShowLabel = (value: string) => {
 };
 
 export const buildPerformancePayload = (currentPerformance: Partial<Performance>) => emptyStringsToNull(
-    { ...currentPerformance } as Record<string, unknown>,
+    {
+        ...currentPerformance,
+        shows: currentPerformance.shows?.map(({ original_show_datetime, ...show }) => ({
+            ...show,
+            show_datetime: original_show_datetime && toLocalInput(original_show_datetime) === show.show_datetime
+                ? original_show_datetime : show.show_datetime,
+        })),
+    } as Record<string, unknown>,
     [
         'duration',
         'premiere_date',

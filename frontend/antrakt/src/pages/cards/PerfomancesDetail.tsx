@@ -77,6 +77,7 @@ interface Performance {
     production_team: string[] | null;
     director_name?: string | null;
     cast: CastMember[] | null;
+    cast_history?: CastMember[];
     shows: { id?: number; show_datetime: string; ticket_url?: string | null }[] | null;
     description: string;
     afisha: boolean;
@@ -484,7 +485,7 @@ const PerformanceDetail: React.FC = () => {
                                         )}
                                         {!performance.afisha && (
                                             <PerformanceCast key={performance.id} title={performance.title}
-                                                cast={performance.cast || []} />
+                                                cast={performance.cast || []} history={performance.cast_history} />
                                         )}
                                     </VStack>
                                 </Grid>

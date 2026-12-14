@@ -4,6 +4,7 @@ import axios from 'axios';
 import { API_URL } from '../../../../config';
 import type { Performance, CastMember, ActorOption, PerformanceFormProps } from './types';
 import { OTHER_ACTOR } from './options';
+import { showTimestamp } from '../../../../utils/showDate';
 import { normalizeInitial, buildPerformancePayload, formatShowLabel } from './data';
 
 // Общее состояние остаётся здесь: секции используют прежние обработчики и payload API.
@@ -11,6 +12,12 @@ export function usePerformanceForm({ initialData, onSuccess, onCancel }: Perform
     const [currentPerformance, setCurrentPerformance] = useState<Partial<Performance>>(
         normalizeInitial(initialData)
     );
+
+    const [selectedCastShow, setSelectedCastShow] = useState('common');
+    const selectedShow = currentPerformance.shows?.find(show => show.show_datetime === selectedCastShow);
+    const isSelectedCastReadOnly = Boolean(selectedShow?.id && showTimestamp(selectedShow.original_show_datetime || selectedShow.show_datetime) <= Date.now());
+    const displayedCast = selectedShow && (selectedShow.cast_is_custom || isSelectedCastReadOnly)
+        ? selectedShow.cast || [] : currentPerformance.cast || [];
 
     const [listInputs, setListInputs] = useState<Record<string, string>>({});
 
@@ -74,6 +81,9 @@ export function usePerformanceForm({ initialData, onSuccess, onCancel }: Perform
     };
 
     const handleRemoveShow = (index: number) => {
+        const show = currentPerformance.shows?.[index];
+        if (show?.id && showTimestamp(show.original_show_datetime || show.show_datetime) <= Date.now()) return;
+        if (show?.show_datetime === selectedCastShow) setSelectedCastShow('common');
         setCurrentPerformance(prev => {
             const shows = [...(prev.shows || [])];
             shows.splice(index, 1);
@@ -82,6 +92,7 @@ export function usePerformanceForm({ initialData, onSuccess, onCancel }: Perform
     };
 
     const handleAddCast = () => {
+        if (isSelectedCastReadOnly) return;
         if (!newCast.actor || !newCast.role.trim()) return;
         let member: CastMember;
         if (newCast.actor === OTHER_ACTOR) {
@@ -96,19 +107,35 @@ export function usePerformanceForm({ initialData, onSuccess, onCancel }: Perform
             const actorId = parseInt(newCast.actor.replace(/^a:/, ''), 10);
             member = { actor: actorId, director: null, actor_name: actorNameById(actorId), role: newCast.role.trim() };
         }
-        setCurrentPerformance(prev => ({
+        setCurrentPerformance(prev => selectedCastShow === 'common' ? ({
+            ...prev, cast: [...(prev.cast || []), member]
+        }) : ({
             ...prev,
-            cast: [...(prev.cast || []), member]
+            shows: (prev.shows || []).map(show => show.show_datetime === selectedCastShow ? {
+                ...show, cast_is_custom: true, cast: [...(show.cast_is_custom ? show.cast || [] : prev.cast || []), member]
+            } : show)
         }));
         setNewCast({ actor: '', actor_name: '', role: '' });
     };
 
     const handleRemoveCast = (index: number) => {
+        if (isSelectedCastReadOnly) return;
         setCurrentPerformance(prev => {
-            const cast = [...(prev.cast || [])];
-            cast.splice(index, 1);
-            return { ...prev, cast };
+            if (selectedCastShow === 'common') {
+                return { ...prev, cast: (prev.cast || []).filter((_, i) => i !== index) };
+            }
+            return { ...prev, shows: (prev.shows || []).map(show => show.show_datetime === selectedCastShow ? {
+                ...show, cast_is_custom: true,
+                cast: (show.cast_is_custom ? show.cast || [] : prev.cast || []).filter((_, i) => i !== index)
+            } : show) };
         });
+    };
+
+    const handleUseCommonCast = () => {
+        if (isSelectedCastReadOnly || selectedCastShow === 'common') return;
+        setCurrentPerformance(prev => ({ ...prev, shows: (prev.shows || []).map(show =>
+            show.show_datetime === selectedCastShow ? { ...show, cast_is_custom: false, cast: undefined } : show
+        ) }));
     };
 
     const handleInputChange = (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) => {
@@ -250,6 +277,12 @@ export function usePerformanceForm({ initialData, onSuccess, onCancel }: Perform
 
     return {
         currentPerformance,
+        selectedCastShow,
+        setSelectedCastShow,
+        displayedCast,
+        selectedCastIsCustom: Boolean(selectedShow?.cast_is_custom),
+        isSelectedCastReadOnly,
+        handleUseCommonCast,
         setCurrentPerformance,
         listInputs,
         isSubmitting,

@@ -1,12 +1,15 @@
 from rest_framework import serializers
 from django.db import transaction
 from django.conf import settings
-from .performance_relations import performance_credits
+from .performance_relations import performance_credits, legacy_entries
+from .performance_history import (sync_shows, sync_template_cast, sync_default_show_casts,
+                                  preserve_undated_cast, historical_rows, merge_history_credits)
+from django.utils import timezone
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError as DjangoValidationError
 from .models import (User, Perfomances, Actors, DirectorsTheatre,
                      News, Archive, Achievements,
-                     PerformanceShow, PerformanceCast,
+                     PerformanceShow, PerformanceCast, PerformanceParticipation,
                      Review, ReviewReaction,
                      SiteContent, BirthdayGreeting, ActorBirthday,
                      SiteReview,
@@ -221,13 +224,8 @@ class VersionedTokenRefreshSerializer(TokenRefreshSerializer):
             return super().validate(attrs)
 
 
-class PerformanceShowSerializer(serializers.ModelSerializer):
-    class Meta:
-        model = PerformanceShow
-        fields = ['id', 'show_datetime', 'ticket_url']
-
-
 class PerformanceCastSerializer(serializers.ModelSerializer):
+    id = serializers.IntegerField(required=False, min_value=1)
     # Роль может исполнять: актёр из базы, режиссёр из базы либо приглашённый
     # актёр «Другой(ая)» (только имя, actor_name).
     actor = serializers.PrimaryKeyRelatedField(
@@ -263,6 +261,8 @@ class PerformanceCastSerializer(serializers.ModelSerializer):
         actor = attrs.get('actor')
         director = attrs.get('director')
         actor_name = (attrs.get('actor_name') or '').strip()
+        if actor and director:
+            raise serializers.ValidationError('Выберите только одного участника: актёра или режиссёра.')
         if not actor and not director and not actor_name:
             raise serializers.ValidationError(
                 'Нужно выбрать актёра/режиссёра или указать имя.'
@@ -270,10 +270,31 @@ class PerformanceCastSerializer(serializers.ModelSerializer):
         return attrs
 
 
+class PerformanceParticipationSerializer(PerformanceCastSerializer):
+    id = serializers.IntegerField(read_only=True)
+    show_id = serializers.IntegerField(read_only=True, allow_null=True)
+    show_datetime = serializers.DateTimeField(read_only=True, allow_null=True)
+
+    class Meta:
+        model = PerformanceParticipation
+        fields = ['id', 'actor', 'director', 'actor_name', 'actor_image', 'role', 'show_id', 'show_datetime']
+
+
+class PerformanceShowSerializer(serializers.ModelSerializer):
+    id = serializers.IntegerField(required=False, min_value=1)
+    cast = PerformanceParticipationSerializer(many=True, source='participants', required=False)
+
+    class Meta:
+        model = PerformanceShow
+        fields = ['id', 'show_datetime', 'ticket_url', 'cast', 'cast_recorded', 'cast_is_custom']
+        read_only_fields = ['cast_recorded']
+
+
 class PerfomanceSerializer(BlankToNullMixin, serializers.ModelSerializer):
     afisha = serializers.BooleanField(default=True)
     shows = PerformanceShowSerializer(many=True, required=False)
     cast = PerformanceCastSerializer(many=True, required=False, source='cast_members')
+    cast_history = serializers.SerializerMethodField()
     # Имя режиссёра видно всегда (в т.ч. когда спектакль в "Афише").
     director_name = serializers.SerializerMethodField()
     blank_to_null_fields = (
@@ -291,6 +312,9 @@ class PerfomanceSerializer(BlankToNullMixin, serializers.ModelSerializer):
         name = (getattr(obj, 'guest_director_name', None) or '').strip()
         return name or None
 
+    def get_cast_history(self, obj):
+        return PerformanceParticipationSerializer(historical_rows(obj), many=True).data
+
     def _is_admin(self):
         request = self.context.get('request')
         user = getattr(request, 'user', None)
@@ -302,58 +326,47 @@ class PerfomanceSerializer(BlankToNullMixin, serializers.ModelSerializer):
         # Администраторам (для редактирования в админке) состав отдаём всегда.
         if instance.afisha and not self._is_admin():
             data['cast'] = []
+            data['cast_history'] = []
+        if not self._is_admin():
+            for show in data['shows']:
+                if instance.afisha or timezone.datetime.fromisoformat(show['show_datetime'].replace('Z', '+00:00')) > timezone.now():
+                    show['cast'] = []
         return data
-
-    def _sync_shows(self, performance, shows_data):
-        for show in shows_data:
-            PerformanceShow.objects.create(performance=performance, **show)
-
-    def _sync_cast(self, performance, cast_data):
-        for member in cast_data:
-            PerformanceCast.objects.create(performance=performance, **member)
 
     def create(self, validated_data):
         shows_data = validated_data.pop('shows', [])
         cast_data = validated_data.pop('cast_members', [])
-        # Если выбран режиссёр из базы — гостевое имя не нужно.
         if validated_data.get('director') is not None:
             validated_data['guest_director_name'] = ''
         with transaction.atomic():
             performance = Perfomances.objects.create(**validated_data)
-            self._sync_shows(performance, shows_data)
-            self._sync_cast(performance, cast_data)
+            sync_template_cast(performance, cast_data)
+            new_ids = sync_shows(performance, shows_data)
+            sync_default_show_casts(performance, new_ids)
+            preserve_undated_cast(performance)
             refresh_afisha_hold(performance)
-            # Синхронизируем состав с карточками актёров (для afisha=False).
             sync_performance_cast_to_actors(performance)
         return performance
 
     def update(self, instance, validated_data):
         shows_data = validated_data.pop('shows', None)
         cast_data = validated_data.pop('cast_members', None)
-        if 'director' in validated_data and validated_data.get('director') is not None:
+        if validated_data.get('director') is not None:
             validated_data['guest_director_name'] = ''
         with transaction.atomic():
-            previous_afisha = instance.afisha
-            # Актёры, состоявшие в спектакле до изменения, — чтобы корректно
-            # убрать роль у тех, кого удалили из состава.
-            previous_actor_ids = list(
-                instance.cast_members.filter(actor__isnull=False)
-                .values_list('actor_id', flat=True)
-            )
+            instance = Perfomances.objects.select_for_update().get(pk=instance.pk)
+            preserve_undated_cast(instance)
+            previous_actor_ids = list(instance.cast_members.exclude(actor=None).values_list('actor_id', flat=True))
+            if validated_data.get('afisha') and not instance.afisha:
+                instance.roles_propagated = False
             for attr, value in validated_data.items():
                 setattr(instance, attr, value)
-            # Ручной возврат в «Афишу»: роли снова раздадутся при следующем
-            # автопереносе в «Спектакли».
-            if instance.afisha and not previous_afisha:
-                instance.roles_propagated = False
             instance.save()
-            # Полная замена дочерних записей при их наличии в запросе.
-            if shows_data is not None:
-                instance.shows.all().delete()
-                self._sync_shows(instance, shows_data)
             if cast_data is not None:
-                instance.cast_members.all().delete()
-                self._sync_cast(instance, cast_data)
+                sync_template_cast(instance, cast_data)
+            new_ids = sync_shows(instance, shows_data) if shows_data is not None else set()
+            sync_default_show_casts(instance, new_ids)
+            preserve_undated_cast(instance)
             refresh_afisha_hold(instance)
             sync_performance_cast_to_actors(instance, previous_actor_ids)
         return instance
@@ -390,6 +403,13 @@ class ActorsSerializer(BlankToNullMixin, serializers.ModelSerializer):
         )
         data['perfomances'] = titles
         data['role_in_perfomances'] = roles
+        data['performance_credits'] = merge_history_credits(instance, [
+            {'title': title, 'role': role, 'performance_id': None, 'legacy': True}
+            for title, role in zip(titles, roles)
+        ] + [
+            {**entry, 'performance_id': None, 'legacy': True}
+            for entry in legacy_entries(instance)[len(instance.perfomances or []):]
+        ])
         return data
 
     def validate(self, attrs):
@@ -451,6 +471,10 @@ class DirectorsSerializer(serializers.ModelSerializer):
         data = super().to_representation(instance)
         if settings.PERFORMANCE_RELATIONS_ENABLED:
             data['performance_credits'] = performance_credits(instance)
+        else:
+            data['performance_credits'] = merge_history_credits(instance, [
+                {**entry, 'performance_id': None, 'legacy': True} for entry in legacy_entries(instance)
+            ])
         return data
 
     class Meta:

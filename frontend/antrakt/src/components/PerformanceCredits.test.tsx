@@ -33,3 +33,13 @@ it('keeps the target after a production is renamed', () => {
     expect(screen.getByText('Год: 2020')).toBeInTheDocument();
     expect(screen.getByText('Коллектив: Коллектив')).toBeInTheDocument();
 });
+
+it('shows actual participation dates in theatre time and keeps undated history explicit', () => {
+    render(<MemoryRouter><PerformanceCredits credits={[
+        { performance_id: 7, title: 'Постановка', role: 'Руслан / Финн', legacy: false,
+          shows: [{ show_id: 10, show_datetime: '2036-11-20T08:00:00Z', role: 'Руслан' }],
+          undated_roles: ['Финн'] },
+    ]} /></MemoryRouter>);
+    expect(screen.getByText('Руслан — 20.11.2036, 15:00')).toBeInTheDocument();
+    expect(screen.getByText('Финн — Дата показа не указана')).toBeInTheDocument();
+});

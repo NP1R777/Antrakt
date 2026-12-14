@@ -51,6 +51,10 @@ PERFORMANCE_RELATIONS_ENABLED is disabled by default. Migration 0026 only create
 link_legacy_performances analyzes unless --apply and a reviewed --expected-digest are supplied.
 Production import needs separately authorized backup restoration and review. See PERFORMANCE_RELATIONS.md.
 
+Show-level cast history is described in PERFORMANCE_SHOW_HISTORY.md. `PerformanceParticipation`
+is independent of the mutable common cast. Never replace or delete past participation when editing
+future shows or returning a production to afisha. Unknown legacy dates must stay unknown.
+
 ## Product backlog
 
 The performance admin form must retain its established appearance and workflow.
