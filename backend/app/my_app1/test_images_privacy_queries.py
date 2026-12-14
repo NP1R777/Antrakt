@@ -91,9 +91,11 @@ class PerformanceQueryTests(TestCase):
 
     def create_performance(self, number):
         performance = Perfomances.objects.create(title=f'Спектакль {number}', author='Автор', genre='Драма', age_limit='12+', description='Текст', afisha=False, director=self.director)
-        PerformanceShow.objects.create(performance=performance, show_datetime='2026-01-01T12:00:00Z')
+        show = PerformanceShow.objects.create(performance=performance, show_datetime='2026-01-01T12:00:00Z')
         PerformanceCast.objects.create(performance=performance, actor=self.actor, role='Актёр')
         PerformanceCast.objects.create(performance=performance, director=self.director, role='Режиссёр')
+        from .performance_history import replace_show_cast, row_data
+        replace_show_cast(performance, show, [row_data(row) for row in performance.cast_members.all()])
         return performance
 
     def test_list_query_count_does_not_grow_with_cast_or_performances(self):
@@ -107,8 +109,11 @@ class PerformanceQueryTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(len(response.data), 17)
         self.assertEqual(len(small), len(large))
-        self.assertLessEqual(len(large), 4)
+        # Two additional fixed prefetches load per-show casts and cast history.
+        self.assertLessEqual(len(large), 6)
         self.assertEqual(len(response.data[0]['cast']), 2)
+        self.assertEqual(len(response.data[0]['cast_history']), 2)
+        self.assertEqual(len(response.data[0]['shows'][0]['cast']), 2)
         self.assertEqual(response.data[0]['director_name'], self.director.name)
         self.assertEqual(len(first.data[0]['shows']), 1)
 

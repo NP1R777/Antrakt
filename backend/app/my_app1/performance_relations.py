@@ -93,7 +93,10 @@ def performance_credits(person):
     ledger = {r.legacy_index: r for r in person.legacy_credits.all()}
     results, canonical = [], {}
     if actor:
+        recorded = {row.performance_id for row in person.participations.all()}
         for member in person.cast_roles.all():
+            if member.performance_id in recorded:
+                continue
             perf = member.performance
             if perf.deleted_at or perf.afisha:
                 continue
@@ -119,4 +122,5 @@ def performance_credits(person):
         if saved and saved.snapshot == snapshot and actor and saved.performance and not saved.performance.deleted_at and not saved.performance.afisha:
             continue
         results.append({**snapshot, 'performance_id': None, 'legacy': True})
-    return list(canonical.values()) + results
+    from .performance_history import merge_history_credits
+    return merge_history_credits(person, list(canonical.values()) + results)

@@ -1,4 +1,6 @@
 from django.db import models, transaction
+from django.db.models.signals import pre_delete
+from django.dispatch import receiver
 from django.contrib.auth.models import AbstractBaseUser, BaseUserManager
 from django.utils import timezone
 from .mixins import ImageUploadMixin
@@ -399,11 +401,13 @@ class PerformanceShow(models.Model): # Показы спектакля (неск
     )
     show_datetime = models.DateTimeField() # Дата и время конкретного показа (tz-aware)
     ticket_url = models.URLField(null=True, blank=True) # Ссылка на покупку билетов для этого показа
+    cast_recorded = models.BooleanField(default=False)
+    cast_is_custom = models.BooleanField(default=False)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
 
-class PerformanceCast(models.Model): # Состав спектакля: актёр + его роль
+class PerformanceCast(models.Model): # Общий состав для будущих показов
     class Meta:
         db_table = 'performance_cast'
         unique_together = ('performance', 'actor', 'role')
@@ -433,6 +437,32 @@ class PerformanceCast(models.Model): # Состав спектакля: актё
     actor_name = models.CharField(max_length=100, blank=True, default='') # Имя актёра не из базы
     role = models.CharField(max_length=100) # Роль актёра в этом спектакле
     created_at = models.DateTimeField(auto_now_add=True)
+
+
+class PerformanceParticipation(models.Model):
+    """Independent cast snapshots: editing the next show cannot erase a past role."""
+    performance = models.ForeignKey(Perfomances, null=True, on_delete=models.SET_NULL, related_name='participations')
+    show = models.ForeignKey(PerformanceShow, null=True, on_delete=models.SET_NULL, related_name='participants')
+    actor = models.ForeignKey(Actors, null=True, on_delete=models.SET_NULL, related_name='participations')
+    director = models.ForeignKey(DirectorsTheatre, null=True, on_delete=models.SET_NULL, related_name='participations')
+    identity = models.CharField(max_length=64, unique=True)
+    participant_type = models.CharField(max_length=8)
+    title = models.CharField(max_length=100)
+    actor_name = models.CharField(max_length=100)
+    role = models.CharField(max_length=100, blank=True)
+    show_datetime = models.DateTimeField(null=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['show_datetime', 'id']
+
+
+@receiver(pre_delete, sender=Perfomances)
+@receiver(pre_delete, sender=PerformanceShow)
+def discard_unplayed_participations(sender, instance, using, **kwargs):
+    # Planned assignments must not turn into played credits after a show is deleted.
+    rows = instance.participations if sender is Perfomances else instance.participants
+    rows.using(using).filter(show_datetime__gt=timezone.now()).delete()
 
 
 class LegacyPerformanceCredit(models.Model):
@@ -498,57 +528,29 @@ def coalesce_actor_performance_arrays(titles, roles):
 
 
 def sync_performance_cast_to_actors(perf, previous_actor_ids=()):
-    """Синхронизировать состав спектакля с карточками актёров.
-
-    Единый источник правды — таблица состава (`PerformanceCast`). Для каждого
-    затронутого актёра пары (название спектакля, роль) ИМЕННО этого спектакля
-    перезаписываются по актуальному составу: старые записи по этому спектаклю
-    удаляются, актуальные — добавляются. Благодаря этому карточка актёра всегда
-    отражает то, что задано в спектакле (и наоборот при удалении из состава).
-
-    Если у актёра в одном спектакле несколько ролей, на карточке остаётся
-    одна плашка, а роли склеиваются через « / ».
-
-    Роли показываются только для прошедших спектаклей (`afisha=False`); пока
-    спектакль в «Афише», состав скрыт, поэтому в карточки актёров он не попадает.
-    Приглашённые актёры «Другой(ая)» и режиссёры в массивы актёров не пишутся.
-
-    `previous_actor_ids` — актёры, состоявшие в спектакле до изменения (нужно,
-    чтобы убрать роль у тех, кого удалили из состава). Функция идемпотентна.
-    """
+    """Keep the legacy arrays additive; dated history is independent of afisha."""
+    from .performance_history import preserve_undated_cast, historical_rows
+    preserve_undated_cast(perf)
     if settings.PERFORMANCE_RELATIONS_ENABLED:
         return
-
-    title = perf.title
     current = {}
-    if not perf.afisha:
-        members = (perf.cast_members
-                   .filter(actor__isnull=False)
-                   .order_by('actor_id', 'id'))
-        for m in members:
-            current.setdefault(m.actor_id, []).append(m.role)
-
-    affected = set(current.keys()) | set(previous_actor_ids or [])
-    for actor_id in affected:
+    for member in historical_rows(perf):
+        if member.actor_id:
+            current.setdefault(member.actor_id, []).append(member.role)
+    for actor_id in sorted(current):
+        actor_roles = current[actor_id]
         try:
             actor = Actors.objects.select_for_update().get(pk=actor_id)
         except Actors.DoesNotExist:
             continue
         titles = list(actor.perfomances or [])
         roles = list(actor.role_in_perfomances or [])
-        new_titles, new_roles = [], []
-        for i, t in enumerate(titles):
-            if t == title:
-                continue  # убираем все прежние записи по этому спектаклю
-            new_titles.append(t)
-            new_roles.append(roles[i] if i < len(roles) else '')
-        actor_roles = current.get(actor_id, [])
-        if actor_roles:
-            new_titles.append(title)
-            new_roles.append(join_actor_roles(actor_roles))
-        new_titles, new_roles = coalesce_actor_performance_arrays(new_titles, new_roles)
-        actor.perfomances = new_titles
-        actor.role_in_perfomances = new_roles
+        if len(titles) != len(roles):
+            # Keep malformed legacy arrays untouched; canonical history still supplies new credits.
+            continue
+        titles.append(perf.title)
+        roles.append(join_actor_roles(actor_roles))
+        actor.perfomances, actor.role_in_perfomances = coalesce_actor_performance_arrays(titles, roles)
         actor.updated_at = timezone.now()
         actor.save(update_fields=['perfomances', 'role_in_perfomances', 'updated_at'])
 
@@ -672,9 +674,11 @@ def sync_director_performance_entry(perf, *, previous_title=None):
 def sync_actor_roles_to_performances(actor):
     """Синхронизировать массивы ролей актёра с таблицей `PerformanceCast`.
 
-    Источник правды при сохранении карточки актёра — массивы
+    Для старых постановок без записанной истории показов используем массивы
     `perfomances` / `role_in_perfomances`. Для каждого названия ищем спектакль
-    в БД (единственное точное совпадение title) и обновляем строки состава.
+    в БД (единственное точное совпадение title) и обновляем общий состав.
+    Если история показов уже существует, редактирование старых массивов её
+    не меняет и не заменяет будущие назначения.
     При неизвестном/неоднозначном названии операция отменяется. Будущий состав,
     не представленный в историческом списке актёра, не удаляется.
     """
@@ -708,6 +712,8 @@ def sync_actor_roles_to_performances(actor):
         by_perf.setdefault(row.performance_id, []).append(row)
 
     for perf_id, role_list in desired.items():
+        if PerformanceParticipation.objects.filter(performance_id=perf_id).exists():
+            continue
         current = {c.role: c for c in by_perf.get(perf_id, [])}
         for role in role_list:
             if role in current:
@@ -727,6 +733,8 @@ def sync_actor_roles_to_performances(actor):
 
     for perf_id, rows in by_perf.items():
         if perf_id not in desired:
+            if PerformanceParticipation.objects.filter(performance_id=perf_id).exists():
+                continue
             # Future/hidden casts are not represented in the actor's legacy list.
             if rows[0].performance.afisha or rows[0].performance.deleted_at:
                 continue
@@ -737,9 +745,9 @@ def sync_actor_roles_to_performances(actor):
 def promote_performance(performance):
     """Перевести спектакль из раздела «Афиша» в раздел «Спектакли».
 
-    При первом переходе однократно добавляет роли из состава (`PerformanceCast`)
-    на страницы соответствующих актёров (в массивы `perfomances` /
-    `role_in_perfomances`). Функция идемпотентна и безопасна при параллельных
+    Сохраняет историю участия независимо от статуса афиши и дополняет старые
+    массивы карточек актёров зафиксированными прошедшими ролями. Не заменяет
+    составы отдельных показов. Функция идемпотентна и безопасна при параллельных
     вызовах: запись спектакля и записи актёров блокируются через
     `select_for_update`, а повторное добавление одной и той же пары
     (спектакль, роль) исключается.

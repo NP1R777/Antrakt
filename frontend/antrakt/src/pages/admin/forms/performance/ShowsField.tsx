@@ -1,4 +1,5 @@
 import React from 'react';
+import { showTimestamp } from '../../../../utils/showDate';
 import { FormControl, FormLabel, Input, Text, HStack, IconButton, Wrap, TagLabel, TagCloseButton } from '@chakra-ui/react';
 import { MotionTag, CFaPlus, CFaCalendar, accentColor } from './presentation';
 import { AnimatePresence } from 'framer-motion';
@@ -55,7 +56,8 @@ export default function ShowsField({ form }: FormSectionProps) {
                             py={1}
                         >
                             <TagLabel>{formatShowLabel(show.show_datetime)}</TagLabel>
-                            <TagCloseButton onClick={() => handleRemoveShow(index)} />
+                            <TagCloseButton isDisabled={Boolean(show.id && showTimestamp(show.original_show_datetime || show.show_datetime) <= Date.now())}
+                                aria-label="Удалить показ" onClick={() => handleRemoveShow(index)} />
                         </MotionTag>
                     ))}
                 </AnimatePresence>

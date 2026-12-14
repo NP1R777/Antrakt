@@ -42,12 +42,15 @@ def is_hard_delete(request):
 
 def performance_queryset():
     return Perfomances.objects.select_related('director').prefetch_related(
-        'shows', Prefetch('cast_members', queryset=PerformanceCast.objects.select_related('actor', 'director')),
+        Prefetch('shows', queryset=PerformanceShow.objects.prefetch_related(
+            Prefetch('participants', queryset=PerformanceParticipation.objects.select_related('actor', 'director')))),
+        Prefetch('participations', queryset=PerformanceParticipation.objects.select_related('actor', 'director')),
+        Prefetch('cast_members', queryset=PerformanceCast.objects.select_related('actor', 'director')),
     )
 
 
 def people_queryset(model):
-    query = model.objects.all()
+    query = model.objects.prefetch_related('participations__performance')
     if settings.PERFORMANCE_RELATIONS_ENABLED:
         relations = ['legacy_credits__performance']
         relations.append('cast_roles__performance' if model is Actors else 'directed_performances')
@@ -518,6 +521,7 @@ class PerfomanceDetail(APIView):
         # При переводе спектакль денормализованно добавляется в параллельные
         # массивы режиссёра. Удаление должно убрать и эту запись.
         remove_performance_from_director(perfomance)
+        perfomance.participations.filter(show_datetime__gt=timezone.now()).delete()
         if is_hard_delete(request):
             perfomance.delete()
         else:

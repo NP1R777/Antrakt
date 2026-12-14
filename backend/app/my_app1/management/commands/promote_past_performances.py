@@ -35,7 +35,7 @@ class Command(BaseCommand):
 
         candidates = (
             Perfomances.objects
-            .filter(afisha=True, deleted_at__isnull=True)
+            .filter(afisha=True, deleted_at__isnull=True, afisha_hold=False)
             .annotate(last_show=Max('shows__show_datetime'))
             .filter(last_show__isnull=False, last_show__lte=now)
             .order_by('id')
