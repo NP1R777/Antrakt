@@ -46,6 +46,10 @@ export default function Performances() {
         fetchPerformances();
     }, []);
 
+    if (!isLoading && !error && performances.length === 0) {
+        return null;
+    }
+
     return (
         <Box
             py={{ base: 12, md: 20 }}
@@ -114,12 +118,6 @@ export default function Performances() {
                     <Box py={10}>
                         <PageFetchError message={error} />
                     </Box>
-                ) : performances.length === 0 ? (
-                    <Center py={10}>
-                        <Text color="gray.400" fontSize="xl">
-                            Нет доступных спектаклей
-                        </Text>
-                    </Center>
                 ) : (
                     // Сетка карточек
                     <Grid
