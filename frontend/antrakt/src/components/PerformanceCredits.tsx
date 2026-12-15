@@ -37,18 +37,26 @@ function CreditCard({ to, ...props }: BoxProps & { to?: string }) {
     return to ? <Box as={Link} to={to} {...props} /> : <Box as="article" {...props} />;
 }
 
-/** Presentation grouping only: preserve every role/date and keep distinct known IDs separate. */
+/** Presentation grouping only: preserve every role/date and group the same production title across record IDs. */
 export function groupPerformanceCredits(credits: PerformanceCredit[] = [], performances: CreditPerformance[] = []): PerformanceCredit[] {
     const known = [...performances, ...credits.filter(credit => credit.performance_id && credit.title)
         .map(credit => ({ id: credit.performance_id!, title: credit.title! }))];
     const groups = new Map<string, PerformanceCredit>();
     const normalize = (value: string) => value.normalize('NFKC').trim().replace(/\s+/g, ' ').toLocaleLowerCase('ru');
-    const parts = (role?: string | null) => (role || '').split(' / ').map(value => value.trim()).filter(Boolean);
-    for (const credit of credits) {
+    const parts = (role?: string | null) => (role || '').split('/').map(value => value.trim()).filter(Boolean);
+    const titlesById = new Map(known.map(item => [item.id, item.title]));
+    const groupIds = new Map<string, Set<number>>();
+    for (const [index, credit] of Array.from(credits.entries())) {
         const id = creditPerformanceId(credit, known);
-        const key = id ? `id:${id}` : JSON.stringify(['legacy', normalize(credit.title || ''), credit.year ?? null, credit.team ?? null]);
+        const title = (id ? titlesById.get(id) : null) || credit.title || '';
+        const key = normalize(title) || `untitled:${id ?? index}`;
+        const ids = groupIds.get(key) || new Set<number>();
+        if (id) ids.add(id);
+        groupIds.set(key, ids);
         const item = groups.get(key) || { ...credit, performance_id: id, role: '', shows: [], undated_roles: [], years: [], teams: [] };
-        if (credit.performance_id && credit.title) item.title = credit.title;
+        item.title = title || null;
+        // One displayed production, but never guess between multiple navigation targets.
+        item.performance_id = ids.size === 1 ? Array.from(ids)[0] : null;
         item.role = Array.from(new Set([...parts(item.role), ...parts(credit.role),
             ...(credit.shows || []).flatMap(show => parts(show.role)), ...(credit.undated_roles || []).flatMap(parts)])).join(' / ');
         for (const show of credit.shows || []) {
@@ -73,13 +81,13 @@ export default function PerformanceCredits({ credits, performances = [] }: {
     if (!grouped.length) return null;
     return <Box w="full" minW={0} mt={6} color="white">
         <Heading as="h3" size="sm" mb={3}>Спектакли</Heading>
-        <SimpleGrid columns={{ base: 1, sm: 2 }} spacing={2} alignItems="start">
+        <SimpleGrid columns={{ base: 1, sm: 2 }} spacing={2} alignItems="stretch" autoRows="1fr">
             {grouped.map((credit, index) => {
                 const id = credit.performance_id;
                 const title = credit.title || 'Без названия';
                 return <CreditCard key={`${id}-${index}`} to={id ? `/performance/${id}` : undefined}
                     aria-label={id ? `Открыть спектакль «${title}»` : undefined}
-                    display="block" p={3} minW={0} border="1px solid" borderColor="whiteAlpha.100"
+                    display="block" h="full" p={3} minW={0} border="1px solid" borderColor="whiteAlpha.100"
                     borderRadius="lg" bg="whiteAlpha.50" overflowWrap="anywhere"
                     transition="background-color 160ms ease, border-color 160ms ease, box-shadow 160ms ease"
                     sx={{ '@media (prefers-reduced-motion: reduce)': { transition: 'none' } }}
