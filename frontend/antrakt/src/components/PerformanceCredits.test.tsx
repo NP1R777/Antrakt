@@ -15,14 +15,16 @@ jest.mock('@chakra-ui/react', () => {
     };
 });
 
-it('uses IDs for identically named productions and preserves unlinked historical roles', () => {
+it('combines identically named productions and preserves unlinked historical roles', () => {
     render(<MemoryRouter><PerformanceCredits credits={[
         { performance_id: 7, title: 'Одинаковое название', role: 'Первая роль', legacy: false },
         { performance_id: 9, title: 'Одинаковое название', role: 'Вторая роль', legacy: false },
         { performance_id: null, title: 'Историческая постановка', role: 'Сохранённая роль', legacy: true },
     ]} /></MemoryRouter>);
-    const links = screen.getAllByRole('link');
-    expect(links.map(link => link.getAttribute('href'))).toEqual(['/performance/7', '/performance/9']);
+    const links = screen.queryAllByRole('link');
+    expect(links).toHaveLength(0);
+    expect(screen.getAllByRole('heading', { level: 4 })).toHaveLength(2);
+    expect(screen.getByText('Первая роль / Вторая роль')).toBeInTheDocument();
     expect(screen.getByText('Историческая постановка').closest('a')).toBeNull();
     expect(screen.getByText('Сохранённая роль')).toBeInTheDocument();
 });
@@ -97,13 +99,15 @@ it('groups seven legacy and seven linked entries into seven productions without 
     expect(JSON.stringify(input)).toBe(before);
 });
 
-it('retains different production IDs with the same title and does not attach ambiguous legacy data', () => {
+it('counts one title once across different record IDs and legacy history', () => {
     const grouped = groupPerformanceCredits([
         { performance_id: 7, title: 'Постановка', role: 'Первая', legacy: false },
         { performance_id: 9, title: 'Постановка', role: 'Вторая', legacy: false },
         { performance_id: null, title: 'Постановка', role: 'Старая', legacy: true },
     ]);
-    expect(grouped.map(item => item.performance_id)).toEqual([7, 9, null]);
+    expect(grouped).toHaveLength(1);
+    expect(grouped[0].performance_id).toBeNull();
+    expect(grouped[0].role).toBe('Первая / Вторая / Старая');
 });
 
 it('deduplicates dated participation while preserving all undated roles and production metadata', () => {
@@ -127,4 +131,18 @@ it('renders compact credits without the removed promotional labels', () => {
     expect(screen.queryByText('История участия')).toBeNull();
     expect(screen.queryByText('Открыть спектакль')).toBeNull();
     expect(screen.getByText('Финн').closest('a')).toHaveAttribute('href', '/performance/7');
+});
+
+it('counts one production across years, teams, show times and slash-separated roles', () => {
+    const grouped = groupPerformanceCredits([
+        { performance_id: null, title: '  ГАМЛЕТ ', role: 'Принц/Тень', year: 2020, team: 'Первая', legacy: true },
+        { performance_id: null, title: 'Гамлет', role: 'Тень / Король', year: 2021, team: 'Вторая', legacy: true },
+        ...[8, 10].map((hour, index) => ({ performance_id: 7, title: 'Гамлет', role: 'Принц', legacy: false,
+            shows: [{ show_id: index + 1, show_datetime: `2036-11-20T${String(hour).padStart(2, '0')}:00:00Z`, role: 'Принц' }] })),
+    ]);
+    expect(grouped).toHaveLength(1);
+    expect(grouped[0].role).toBe('Принц / Тень / Король');
+    expect(grouped[0].shows).toHaveLength(2);
+    expect(grouped[0].years).toEqual([2020, 2021]);
+    expect(groupPerformanceCredits(grouped)).toEqual(grouped);
 });
