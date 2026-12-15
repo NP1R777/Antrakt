@@ -291,7 +291,7 @@ const DirectorDetail: React.FC = () => {
                                     </Text>
                                 </Box>
 
-                                <PerformanceCredits credits={director.performance_credits} />
+                                <PerformanceCredits credits={director.performance_credits} performances={performances} />
                                 {director.performance_credits === undefined && director.perfomances?.length > 0 && (
                                     <Box w="full" mt={6}>
                                         <Heading as="h3" size="sm" mb={3} display="flex" alignItems="center" color="white">

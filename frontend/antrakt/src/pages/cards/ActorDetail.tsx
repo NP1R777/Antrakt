@@ -21,13 +21,12 @@ import Footer from "../../components/Footer";
 import ReviewsSection from "../../components/ReviewsSection";
 import PageFetchError from "../../components/PageFetchError";
 import { ChevronLeftIcon } from "@chakra-ui/icons";
-import { FaTheaterMasks, FaFilm, FaQuoteLeft, FaUserTie, FaBook, FaUser, FaPaintBrush, FaVideo, FaMusic } from "react-icons/fa";
+import { FaFilm, FaQuoteLeft, FaUserTie, FaBook, FaUser, FaPaintBrush, FaVideo, FaMusic } from "react-icons/fa";
 import { yearDeclension, performanceDeclension } from "../../utils/declension";
 import { API_URL } from '../../config'
 import { getImageUrl } from '../../utils/imageUrl';
 import { truncateMeta, usePageMeta } from '../../hooks/usePageMeta';
 
-const CFaTheaterMasks = chakra(FaTheaterMasks as any);
 const CFaFilm = chakra(FaFilm as any);
 const CFaQuoteLeft = chakra(FaQuoteLeft as any);
 const CFaUserTie = chakra(FaUserTie as any);
@@ -117,9 +116,10 @@ const ActorDetail: React.FC = () => {
         const fetchData = async () => {
             try {
                 setLoading(true);
-                const [actorResponse, performancesResponse] = await Promise.all([
+                const [actorResponse, performancesResponse, afishaResponse] = await Promise.all([
                     axios.get(`${API_URL}/actor${id}`),
-                    axios.get(`${API_URL}/perfomances/`)
+                    axios.get(`${API_URL}/perfomances/`).catch(() => ({ data: [] })),
+                    axios.get(`${API_URL}/afisha`).catch(() => ({ data: [] }))
                 ]);
 
                 setActor({
@@ -135,7 +135,7 @@ const ActorDetail: React.FC = () => {
                     role_in_perfomances: actorResponse.data.role_in_perfomances || []
                 });
 
-                setPerformances(performancesResponse.data);
+                setPerformances([...(performancesResponse.data || []), ...(afishaResponse.data || []).filter((item: any) => item.type === 'performance')]);
             } catch (e) {
                 setError("Ошибка загрузки данных актера");
                 console.error(e);
@@ -146,16 +146,6 @@ const ActorDetail: React.FC = () => {
 
         if (id) fetchData();
     }, [id]);
-
-    const findPerformanceIdByTitle = (title: string): number | null => {
-        const performance = performances.find(p => p.title.toLowerCase() === title.toLowerCase());
-        return performance ? performance.id : null;
-    };
-
-    const handlePerformanceClick = (performanceTitle: string) => {
-        const performanceId = findPerformanceIdByTitle(performanceTitle);
-        if (performanceId) navigate(`/performance/${performanceId}`);
-    };
 
     const performanceCount = actor?.performance_credits?.length ?? actor?.perfomances?.length ?? 0;
 
@@ -320,36 +310,10 @@ const ActorDetail: React.FC = () => {
                                     </Box>
                                 )}
 
-                                <PerformanceCredits credits={actor.performance_credits} />
-                                {actor.performance_credits === undefined && actor.perfomances?.length ? (
-                                    <Box w="full" mt={6}>
-                                        <Heading as="h3" size="sm" mb={3} display="flex" alignItems="center" color="white">
-                                            <CFaTheaterMasks mr={2} color="#d9d9d9" />
-                                            Роли в спектаклях
-                                        </Heading>
-                                        <Grid templateColumns="repeat(auto-fill, minmax(250px, 1fr))" gap={4}>
-                                            {groupActorPerformances(actor.perfomances, actor.role_in_perfomances).map((item) => (
-                                                <MotionBox
-                                                    key={item.title}
-                                                    p={3}
-                                                    border="1px solid"
-                                                    borderColor="gray.800"
-                                                    borderRadius="md"
-                                                    bg="rgba(25, 25, 25, 0.8)"
-                                                    cursor="pointer"
-                                                    whileHover={{ y: -4, boxShadow: "0 8px 16px rgba(255, 255, 255, 0.12)", scale: 1.02, transition: { duration: 0.2 } }}
-                                                    whileTap={{ scale: 0.98, transition: { duration: 0.1 } }}
-                                                    onClick={() => handlePerformanceClick(item.title)}
-                                                >
-                                                    <Text fontWeight="bold" color="white" fontSize="sm">{item.title}</Text>
-                                                    {item.role && (
-                                                        <Text fontSize="xs" color="gray.400" mt={1}>Роль: {item.role}</Text>
-                                                    )}
-                                                </MotionBox>
-                                            ))}
-                                        </Grid>
-                                    </Box>
-                                ) : null}
+                                <PerformanceCredits performances={performances} credits={actor.performance_credits ??
+                                    groupActorPerformances(actor.perfomances, actor.role_in_perfomances).map(item => ({
+                                        ...item, performance_id: null, legacy: true,
+                                    }))} />
                             </VStack>
                         </GridItem>
                     </Grid>
