@@ -1,5 +1,5 @@
 import Image from "../../components/ContentImage";
-import PerformanceCredits, { PerformanceCredit } from '../../components/PerformanceCredits';
+import PerformanceCredits, { groupPerformanceCredits, PerformanceCredit } from '../../components/PerformanceCredits';
 import React, { useEffect, useState } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import axios from "axios";
@@ -147,7 +147,11 @@ const ActorDetail: React.FC = () => {
         if (id) fetchData();
     }, [id]);
 
-    const performanceCount = actor?.performance_credits?.length ?? actor?.perfomances?.length ?? 0;
+    const credits = groupPerformanceCredits(actor?.performance_credits ??
+        groupActorPerformances(actor?.perfomances, actor?.role_in_perfomances).map(item => ({
+            ...item, performance_id: null, legacy: true,
+        })), performances);
+    const performanceCount = credits.length;
 
     if (loading) {
         return (
@@ -310,10 +314,7 @@ const ActorDetail: React.FC = () => {
                                     </Box>
                                 )}
 
-                                <PerformanceCredits performances={performances} credits={actor.performance_credits ??
-                                    groupActorPerformances(actor.perfomances, actor.role_in_perfomances).map(item => ({
-                                        ...item, performance_id: null, legacy: true,
-                                    }))} />
+                                <PerformanceCredits performances={performances} credits={credits} />
                             </VStack>
                         </GridItem>
                     </Grid>

@@ -1,7 +1,7 @@
 import React from 'react';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
-import PerformanceCredits from './PerformanceCredits';
+import PerformanceCredits, { groupPerformanceCredits } from './PerformanceCredits';
 
 jest.mock('@chakra-ui/react', () => {
     const React = require('react');
@@ -77,4 +77,54 @@ it('prefers a saved ID and treats duplicate index entries for one production as 
         { performance_id: null, title: 'Премьера', legacy: true },
     ]} performances={[{ id: 99, title: 'Спектакль' }, { id: 10, title: 'Премьера' }, { id: 10, title: 'Премьера' }]} /></MemoryRouter>);
     expect(screen.getAllByRole('link').map(link => link.getAttribute('href'))).toEqual(['/performance/7', '/performance/10']);
+});
+
+it('groups seven legacy and seven linked entries into seven productions without losing facts', () => {
+    const input = Array.from({ length: 7 }, (_, index) => [
+        { performance_id: null, title: `Спектакль ${index}`, role: 'Первая / Вторая', legacy: true },
+        { performance_id: index + 1, title: `Спектакль ${index}`, role: 'Вторая', legacy: false,
+          shows: [{ show_id: index + 10, show_datetime: '2036-11-20T08:00:00Z', role: 'Вторая' }] },
+    ]).flat();
+    const before = JSON.stringify(input);
+    const grouped = groupPerformanceCredits(input);
+    expect(grouped).toHaveLength(7);
+    for (const credit of grouped) {
+        expect(credit.role).toBe('Первая / Вторая');
+        expect(credit.shows).toHaveLength(1);
+        expect(credit.undated_roles).toEqual(['Первая', 'Вторая']);
+    }
+    expect(groupPerformanceCredits(grouped)).toEqual(grouped);
+    expect(JSON.stringify(input)).toBe(before);
+});
+
+it('retains different production IDs with the same title and does not attach ambiguous legacy data', () => {
+    const grouped = groupPerformanceCredits([
+        { performance_id: 7, title: 'Постановка', role: 'Первая', legacy: false },
+        { performance_id: 9, title: 'Постановка', role: 'Вторая', legacy: false },
+        { performance_id: null, title: 'Постановка', role: 'Старая', legacy: true },
+    ]);
+    expect(grouped.map(item => item.performance_id)).toEqual([7, 9, null]);
+});
+
+it('deduplicates dated participation while preserving all undated roles and production metadata', () => {
+    const show = { show_id: 10, show_datetime: '2036-11-20T08:00:00Z', role: 'Руслан' };
+    const grouped = groupPerformanceCredits([
+        { performance_id: 7, title: 'Постановка', role: 'Руслан', shows: [show], legacy: false, year: 2020, team: 'Первая труппа' },
+        { performance_id: 7, title: 'Постановка', role: 'Финн', shows: [show], undated_roles: ['Финн'], legacy: false, year: 2021, team: 'Вторая труппа' },
+    ]);
+    expect(grouped).toHaveLength(1);
+    expect(grouped[0].shows).toEqual([show]);
+    expect(grouped[0].role).toBe('Руслан / Финн');
+    expect(grouped[0].undated_roles).toEqual(['Финн']);
+    expect(grouped[0].years).toEqual([2020, 2021]);
+    expect(grouped[0].teams).toEqual(['Первая труппа', 'Вторая труппа']);
+});
+
+it('renders compact credits without the removed promotional labels', () => {
+    render(<MemoryRouter><PerformanceCredits credits={[
+        { performance_id: 7, title: 'Руслан', role: 'Финн', legacy: false },
+    ]} /></MemoryRouter>);
+    expect(screen.queryByText('История участия')).toBeNull();
+    expect(screen.queryByText('Открыть спектакль')).toBeNull();
+    expect(screen.getByText('Финн').closest('a')).toHaveAttribute('href', '/performance/7');
 });
