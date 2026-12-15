@@ -9,9 +9,9 @@ body {
   --refresh-token: '';
 }
 
-/* Глобально убираем горизонтальную прокрутку, чтобы устранить белые поля справа на мобильных */
+/* Clip horizontal decoration without turning body/#root into nested vertical scroll containers. */
 html, body, #root {
-  overflow-x: hidden;
+  overflow-x: clip;
   width: 100%;
 }
 
