@@ -1,14 +1,16 @@
 import React from 'react';
-import { render, screen } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { fireEvent, render, screen } from '@testing-library/react';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import PerformanceCredits from './PerformanceCredits';
 
 jest.mock('@chakra-ui/react', () => {
     const React = require('react');
     return {
-        Box: ({ children }: any) => <div>{children}</div>,
+        Box: ({ as, to, children, 'aria-label': label }: any) => React.createElement(as || 'div', { ...(to ? { to } : {}), ...(label ? { 'aria-label': label } : {}) }, children),
+        Flex: ({ children }: any) => <div>{children}</div>,
+        usePrefersReducedMotion: () => false,
         SimpleGrid: ({ children }: any) => <div>{children}</div>,
-        Heading: ({ children }: any) => <h2>{children}</h2>,
+        Heading: ({ as, children }: any) => React.createElement(as || 'h2', {}, children),
         Text: ({ as, to, children }: any) => React.createElement(as || 'p', to ? { to } : {}, children),
     };
 });
@@ -29,7 +31,7 @@ it('keeps the target after a production is renamed', () => {
     render(<MemoryRouter><PerformanceCredits credits={[
         { performance_id: 7, title: 'Новое название', year: 2020, team: 'Коллектив', legacy: false },
     ]} /></MemoryRouter>);
-    expect(screen.getByRole('link', { name: 'Новое название' })).toHaveAttribute('href', '/performance/7');
+    expect(screen.getByRole('link', { name: 'Открыть спектакль «Новое название»' })).toHaveAttribute('href', '/performance/7');
     expect(screen.getByText('Год: 2020')).toBeInTheDocument();
     expect(screen.getByText('Коллектив: Коллектив')).toBeInTheDocument();
 });
@@ -42,4 +44,37 @@ it('shows actual participation dates in theatre time and keeps undated history e
     ]} /></MemoryRouter>);
     expect(screen.getByText('Руслан — 20.11.2036, 15:00')).toBeInTheDocument();
     expect(screen.getByText('Финн — Дата показа не указана')).toBeInTheDocument();
+});
+
+it('restores legacy navigation on the entire card without changing its history', () => {
+    const credit: any = { performance_id: null, title: '  Гамлет  ', role: 'Принц Датский', legacy: true };
+    render(<MemoryRouter initialEntries={['/actor/1']}><Routes>
+        <Route path="/actor/1" element={<PerformanceCredits credits={[credit]} performances={[{ id: 12, title: 'ГАМЛЕТ' }]} />} />
+        <Route path="/performance/12" element={<p>Открыта карточка постановки</p>} />
+    </Routes></MemoryRouter>);
+    expect(screen.getByText('Дата показа не указана').closest('a')).toHaveAttribute('href', '/performance/12');
+    fireEvent.click(screen.getByText('Принц Датский'));
+    expect(screen.getByText('Открыта карточка постановки')).toBeInTheDocument();
+    expect(credit.performance_id).toBeNull();
+    expect(credit).not.toHaveProperty('shows');
+});
+
+it('does not pick a production for ambiguous, missing or merely similar titles', () => {
+    render(<MemoryRouter><PerformanceCredits credits={[
+        { performance_id: null, title: 'Одинаковое название', role: 'Роль', legacy: true },
+        { performance_id: null, title: 'Гамлет', role: 'Принц', legacy: true },
+        { performance_id: null, title: 'Удалённая постановка', role: 'Роль', legacy: true },
+    ]} performances={[
+        { id: 1, title: 'Одинаковое название' }, { id: 2, title: 'Одинаковое название' },
+        { id: 3, title: 'Гамлет. Новая версия' }, { id: 4, title: 'Удалённая постановка', deleted_at: '2026-01-01' },
+    ]} /></MemoryRouter>);
+    expect(screen.queryAllByRole('link')).toHaveLength(0);
+});
+
+it('prefers a saved ID and treats duplicate index entries for one production as one match', () => {
+    render(<MemoryRouter><PerformanceCredits credits={[
+        { performance_id: 7, title: 'Спектакль', legacy: false },
+        { performance_id: null, title: 'Премьера', legacy: true },
+    ]} performances={[{ id: 99, title: 'Спектакль' }, { id: 10, title: 'Премьера' }, { id: 10, title: 'Премьера' }]} /></MemoryRouter>);
+    expect(screen.getAllByRole('link').map(link => link.getAttribute('href'))).toEqual(['/performance/7', '/performance/10']);
 });
