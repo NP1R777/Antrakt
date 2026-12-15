@@ -23,6 +23,33 @@ interface PerformanceCastProps {
     history?: CastMember[];
 }
 
+/** Group people, not role assignments; filtering by show happens before grouping. */
+export function groupCastMembers(rows: CastMember[]) {
+    const result = new Map<string, { member: CastMember; dates: string[]; undated: boolean;
+        rolesByDate: Record<string, string[]>; undatedRoles: string[] }>();
+    const normalize = (value: string) => value.normalize('NFKC').trim().replace(/\s+/g, ' ').toLocaleLowerCase('ru');
+    const splitRoles = (role: string) => (role || '').split('/').map(value => value.trim()).filter(Boolean);
+    for (const member of rows) {
+        const key = JSON.stringify(member.actor ? ['actor', member.actor] : member.director
+            ? ['director', member.director] : ['guest', normalize(member.actor_name || '')]);
+        const item = result.get(key) || { member: { ...member, role: '' }, dates: [], undated: false,
+            rolesByDate: {}, undatedRoles: [] };
+        const roles = splitRoles(member.role);
+        item.member.role = Array.from(new Set([...splitRoles(item.member.role), ...roles])).join(' / ');
+        if (member.show_datetime) {
+            if (!item.dates.includes(member.show_datetime)) item.dates.push(member.show_datetime);
+            item.rolesByDate[member.show_datetime] = Array.from(new Set([
+                ...item.rolesByDate[member.show_datetime] || [], ...roles,
+            ]));
+        } else {
+            item.undated = true;
+            item.undatedRoles = Array.from(new Set([...item.undatedRoles, ...roles]));
+        }
+        result.set(key, item);
+    }
+    return result;
+}
+
 export default function PerformanceCast({ title, cast, history }: PerformanceCastProps) {
     const { isOpen, onOpen, onClose } = useDisclosure();
 
@@ -31,19 +58,8 @@ export default function PerformanceCast({ title, cast, history }: PerformanceCas
     const dates = Array.from(new Set(entries.map(member => member.show_datetime).filter((value): value is string => Boolean(value)))).sort();
     const visible = entries.filter(member => selectedShow === 'all' ||
         (selectedShow === 'undated' ? !member.show_datetime : member.show_datetime === selectedShow));
-    const groupEntries = (rows: CastMember[]) => {
-        const result = new Map<string, { member: CastMember; dates: string[]; undated: boolean }>();
-        for (const member of rows) {
-            const key = JSON.stringify([member.actor ? ['actor', member.actor] : member.director ? ['director', member.director] : ['guest', member.actor_name], member.role]);
-            const item = result.get(key) || { member, dates: [], undated: false };
-            if (member.show_datetime && !item.dates.includes(member.show_datetime)) item.dates.push(member.show_datetime);
-            if (!member.show_datetime) item.undated = true;
-            result.set(key, item);
-        }
-        return result;
-    };
-    const grouped = groupEntries(visible);
-    const count = groupEntries(entries).size;
+    const grouped = groupCastMembers(visible);
+    const count = groupCastMembers(entries).size;
     if (count === 0) return null;
 
     return (
@@ -88,7 +104,7 @@ export default function PerformanceCast({ title, cast, history }: PerformanceCas
                     <ModalBody px={{ base: 4, md: 6 }} pb={2}
                         sx={{ scrollbarWidth: 'thin', scrollbarColor: '#555 transparent' }}>
                         <VStack as="ul" listStyleType="none" m={0} p={0} align="stretch" spacing={3}>
-                            {Array.from(grouped.entries()).map(([key, { member, dates: memberDates, undated }]) => {
+                            {Array.from(grouped.entries()).map(([key, { member, dates: memberDates, undated, rolesByDate, undatedRoles }]) => {
                                 const name = member.actor_name?.trim() || 'Актёр';
                                 const profilePath = member.actor
                                     ? `/actor/${member.actor}`
@@ -108,9 +124,9 @@ export default function PerformanceCast({ title, cast, history }: PerformanceCas
                                                 {member.role?.trim() || 'Роль не указана'}
                                             </Text>
                                             {memberDates.map(date => <Text key={date} mt={1} color="gray.400" fontSize="xs">
-                                                {formatShowDate(date)}
+                                                {formatShowDate(date)} — {rolesByDate[date].join(' / ') || 'Роль не указана'}
                                             </Text>)}
-                                            {undated && <Text mt={1} color="gray.400" fontSize="xs">Дата показа не указана</Text>}
+                                            {undated && <Text mt={1} color="gray.400" fontSize="xs">Дата показа не указана — {undatedRoles.join(' / ') || 'Роль не указана'}</Text>}
                                         </Box>
                                         {profilePath && (
                                             <Button as={RouterLink} to={profilePath} onClick={onClose}
